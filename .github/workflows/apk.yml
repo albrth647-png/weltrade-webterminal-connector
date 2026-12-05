@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'fx-replay/**'
+      - 'klinario-replay/**'
       - '.github/workflows/apk.yml'
 
 jobs:
@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: fx-replay
+        working-directory: klinario-replay
     steps:
       - uses: actions/checkout@v4
 
@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: fx-replay/package-lock.json
+          cache-dependency-path: klinario-replay/package-lock.json
 
       - uses: actions/setup-java@v4
         with:
@@ -36,8 +36,14 @@ jobs:
       - name: Compilar web
         run: npm run build
 
+      - name: Refrescar raíces de atestación
+        run: npm run raices:actualizar
+
       - name: Generar proyecto Android
         run: npx cap add android
+
+      - name: Instalar el plugin de atestación
+        run: node tools/instalar-plugin-android.mjs
 
       - name: Sincronizar
         run: npx cap sync android
@@ -51,6 +57,6 @@ jobs:
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: fx-replay-apk
-          path: fx-replay/android/app/build/outputs/apk/debug/app-debug.apk
+          name: klinario-replay-apk
+          path: klinario-replay/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
