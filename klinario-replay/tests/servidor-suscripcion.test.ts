@@ -1046,6 +1046,50 @@ describe('suscripcion/api: remoto', () => {
     expect(await api.leerEntitlement()).toMatchObject({ estado: 'lectura', puedeReplay: false });
   });
 
+  test('S5-4: tras cerrar sesion suave, leerEntitlement sin red no resucita el derecho desde la cache', async () => {
+    const api = await cargarApiRemota();
+    // Sesion real de un usuario con derecho cacheado valido.
+    plataforma.mapa.set('auth:access_token', 'acc');
+    plataforma.mapa.set('auth:metodo', 'otp');
+    local.mapa.set(
+      'klinario_entitlement_cache',
+      JSON.stringify({ token: 'tok-cache', data: { status: 'active', expires_at: FUTURO } }),
+    );
+    jose.jwtVerify.mockResolvedValue({ payload: { status: 'active', exp: FUTURO } });
+    manejador = async () => {
+      throw new Error('sin red');
+    };
+
+    // Antes de cerrar: la cache verificada da licencia (comportamiento actual).
+    expect(await api.leerEntitlement()).toMatchObject({ estado: 'licencia' });
+
+    await servidor.cerrarSesionSuave();
+    // Tras cerrar: lectura, no licencia resucitada desde la cache.
+    expect(await api.leerEntitlement()).toMatchObject({ estado: 'lectura', puedeReplay: false });
+  });
+
+  test('S5-4: olvidar (logout) borra tokens y la cache; cerrar suave conserva el reingreso sin codigo', async () => {
+    const api = await cargarApiRemota();
+    plataforma.mapa.set('auth:access_token', 'acc');
+    plataforma.mapa.set('auth:refresh_token', 'ref');
+    plataforma.mapa.set('auth:metodo', 'otp');
+    plataforma.mapa.set('auth:email', 'u@x.y');
+    local.mapa.set(
+      'klinario_entitlement_cache',
+      JSON.stringify({ token: 'tok-cache', data: { status: 'active', expires_at: FUTURO } }),
+    );
+    jose.jwtVerify.mockResolvedValue({ payload: { status: 'active', exp: FUTURO } });
+    manejador = async () => {
+      throw new Error('sin red');
+    };
+
+    await servidor.logout();
+    expect(plataforma.mapa.has('auth:access_token')).toBe(false);
+    expect(plataforma.mapa.has('auth:refresh_token')).toBe(false);
+    expect(local.mapa.has('klinario_entitlement_cache')).toBe(false);
+    expect(await servidor.sesionCerrada()).toBe(false);
+  });
+
   test('con PROD y sin VITE_KLINARIO_API usa el worker desplegado por defecto', async () => {
     vi.stubEnv('PROD', true);
     vi.resetModules();

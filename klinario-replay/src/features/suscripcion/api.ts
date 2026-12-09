@@ -12,6 +12,7 @@ import {
   obtenerAccessToken,
   refreshTokens as refreshTokensServidor,
   deviceAuth as deviceAuthServidor,
+  sesionCerrada,
 } from '../../auth/servidor';
 
 const API_CONFIGURADA = String((import.meta.env.VITE_KLINARIO_API as string | undefined) ?? '').replace(/\/+$/, '');
@@ -188,6 +189,16 @@ async function leerCache(): Promise<Entitlement> {
 
 /** Lee el derecho vigente. */
 export async function leerEntitlement(): Promise<Entitlement> {
+  // S5-4: con la sesion cerrada en este dispositivo (cierre suave), el derecho
+  // no se resucita ni desde la red ni desde la cache: lectura inmediata.
+  // Las credenciales se conservan para reentrar sin codigo, pero el acceso
+  // queda cerrado hasta que el usuario vuelva a entrar (desbloquear).
+  try {
+    if (await sesionCerrada()) return lecturaEntitlement();
+  } catch {
+    /* si secureStorage no responde, se sigue el camino normal (fail-closed abajo) */
+  }
+
   // Sin backend configurado solo el build de desarrollo mantiene el acceso;
   // un APK de producción sin URL cae en modo lectura (fail-closed).
   if (BASE === '') {
