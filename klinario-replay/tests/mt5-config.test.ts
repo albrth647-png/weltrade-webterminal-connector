@@ -18,16 +18,17 @@ import { Mt5DataSource } from '../src/data/sources/mt5';
 describe('Mt5DataSource: credenciales fuera de localStorage (S5-1)', () => {
   beforeEach(() => {
     memoria.clear();
+    const datos = new Map<string, string>();
     (globalThis as Record<string, unknown>).localStorage = {
-      _datos: new Map<string, string>(),
+      _datos: datos,
       getItem(k: string) {
-        return (this._datos as Map<string, string>).get(k) ?? null;
+        return datos.get(k) ?? null;
       },
       setItem(k: string, v: string) {
-        (this._datos as Map<string, string>).set(k, v);
+        datos.set(k, v);
       },
       removeItem(k: string) {
-        (this._datos as Map<string, string>).delete(k);
+        datos.delete(k);
       },
     };
   });
