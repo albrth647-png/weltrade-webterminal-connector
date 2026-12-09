@@ -33,6 +33,12 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Fronteras de módulos
+        run: npm run fronteras
+
+      - name: Tipos de tests
+        run: npm run typecheck:tests
+
       - name: Compilar web
         run: npm run build
 
