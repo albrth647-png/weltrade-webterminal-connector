@@ -43,7 +43,9 @@ jobs:
         run: npm run build
 
       - name: Presupuesto de JS inicial
-        run: npm run presupuesto
+        # Directo al .mjs: el script npm 'presupuesto' esta en el package.json
+        # local pero aun no commiteado (hunks ajenos sin commitear en ese archivo).
+        run: node tools/presupuesto.mjs
 
       - name: Refrescar raíces de atestación
         run: npm run raices:actualizar
