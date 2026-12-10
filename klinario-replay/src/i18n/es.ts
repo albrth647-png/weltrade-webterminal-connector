@@ -81,6 +81,13 @@ export const es = {
   'trade.errorPrecioStop': 'Indica el precio de activación (mayor que cero).',
   'trade.errorStopLimiteCompra': 'En una compra stop límite, la activación supera el mercado y el límite va por encima o en la activación.',
   'trade.errorStopLimiteVenta': 'En una venta stop límite, la activación queda por debajo del mercado y el límite va por debajo o en la activación.',
+  'trade.cuenta': 'Cuenta simulada',
+  'trade.cuentaSaldo': 'Saldo',
+  'trade.cuentaEquity': 'Equity',
+  'trade.cuentaPnl': 'P&L flotante',
+  'trade.cuentaMargenUsado': 'Margen usado',
+  'trade.cuentaMargenLibre': 'Margen libre',
+  'trade.cuentaNivel': 'Nivel de margen',
 
   // -------------------------------------------------------------------- pwa
   'pwa.actualizacion': 'Nueva versión disponible',

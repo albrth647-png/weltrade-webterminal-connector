@@ -6,6 +6,8 @@
  * operaciones se abre pegado a ella y calcula lotaje/riesgo en el cliente.
  */
 
+import type { AccountSummary } from '@tradecanvas/chart';
+
 import type { InstrumentSpec } from '../../data/instruments';
 import type { OrdenMercado, ResultadoOrden, TipoOrden } from '../../app/ports';
 import { locale, t } from '../../i18n/t.ts';
@@ -14,6 +16,7 @@ import {
   excesoPorMinimo,
   lotesDesdeRiesgo,
   previewPorNiveles,
+  resumenCuenta,
   redondearLotes,
   riesgoDesdeLotes,
   trailingDesdeTicks,
@@ -24,6 +27,7 @@ export type ContextoDock = {
   price: number;
   spec: InstrumentSpec | null;
   capital: number;
+  cuenta: AccountSummary | null;
 };
 
 export type AccionesDock = {
@@ -44,6 +48,7 @@ export type VistaDock = {
   abrirOperacion(): void;
   cerrarOperacion(): void;
   actualizarPrecio(precio: number): void;
+  actualizarCuenta(cuenta: AccountSummary | null): void;
   reposicionar(): void;
 };
 
@@ -222,6 +227,17 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
       <span>${t('trade.beneficio')} <b id="dpRewardOut">$0.00</b></span>
       <span>R:R <b id="dpRr">—</b></span>
     </div>
+    <section class="trade-account" aria-label="${t('trade.cuenta')}">
+      <h3>${t('trade.cuenta')}</h3>
+      <div class="trade-account-grid">
+        <span>${t('trade.cuentaSaldo')} <b id="dpAccBalance">$0.00</b></span>
+        <span>${t('trade.cuentaEquity')} <b id="dpAccEquity">$0.00</b></span>
+        <span>${t('trade.cuentaPnl')} <b id="dpAccPnl">$0.00</b></span>
+        <span>${t('trade.cuentaMargenUsado')} <b id="dpAccMargin">$0.00</b></span>
+        <span>${t('trade.cuentaMargenLibre')} <b id="dpAccFree">$0.00</b></span>
+        <span>${t('trade.cuentaNivel')} <b id="dpAccLevel">—</b></span>
+      </div>
+    </section>
     <p class="trade-error" id="dpError" role="status" aria-live="polite"></p>
     <button type="button" class="trade-submit" id="dpSubmit">${t('trade.comprar')}</button>
     <p class="trade-note">${t('trade.simulada')}</p>`;
@@ -259,6 +275,12 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
   const dpRiskOut = nodo<HTMLElement>('#dpRiskOut');
   const dpRewardOut = nodo<HTMLElement>('#dpRewardOut');
   const dpRr = nodo<HTMLElement>('#dpRr');
+  const dpAccBalance = nodo<HTMLElement>('#dpAccBalance');
+  const dpAccEquity = nodo<HTMLElement>('#dpAccEquity');
+  const dpAccPnl = nodo<HTMLElement>('#dpAccPnl');
+  const dpAccMargin = nodo<HTMLElement>('#dpAccMargin');
+  const dpAccFree = nodo<HTMLElement>('#dpAccFree');
+  const dpAccLevel = nodo<HTMLElement>('#dpAccLevel');
   const dpError = nodo<HTMLElement>('#dpError');
   const dpSubmit = nodo<HTMLButtonElement>('#dpSubmit');
 
@@ -284,6 +306,7 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
   let lotesManuales = false;
   let preciosTocados = false;
   let enviando = false;
+  let cuentaNativa: AccountSummary | null = null;
 
   const fmt = new Intl.NumberFormat(locale(), {
     minimumFractionDigits: 2,
@@ -338,6 +361,9 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
   function mostrarError(mensaje: string): void {
     dpError.textContent = mensaje;
     dpError.classList.add('on');
+    // El error cambia el alto del panel: reposicionar para que quepa entero
+    // en el viewport sin scroll interno al aparecer el mensaje.
+    if (!panel.hidden) posicionarPanel();
   }
 
   function datosRiesgo() {
@@ -375,6 +401,19 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     if (side === 'buy' && !(sl < referencia && tp > referencia)) return t('trade.errorNivelesCompra');
     if (side === 'sell' && !(sl > referencia && tp < referencia)) return t('trade.errorNivelesVenta');
     return null;
+  }
+
+  function pintarCuenta(): void {
+    const resumen = resumenCuenta(cuentaNativa, capital);
+    dpAccBalance.textContent = dinero(resumen.saldo);
+    dpAccEquity.textContent = dinero(resumen.equity);
+    dpAccPnl.textContent = dinero(resumen.pnlAbierto);
+    dpAccPnl.className =
+      resumen.pnlAbierto > 0 ? 'is-up' : resumen.pnlAbierto < 0 ? 'is-down' : '';
+    dpAccMargin.textContent = dinero(resumen.margenUsado);
+    dpAccFree.textContent = dinero(resumen.margenLibre);
+    dpAccLevel.textContent =
+      resumen.nivelMargen === null ? '—' : `${resumen.nivelMargen.toFixed(0)}%`;
   }
 
   function render(): void {
@@ -451,6 +490,7 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     dpRiskOut.textContent = dinero(riesgo);
     dpRewardOut.textContent = dinero(beneficio);
     dpRr.textContent = preview.rrNeto > 0 ? `1:${preview.rrNeto.toFixed(2)}` : '—';
+    pintarCuenta();
 
     const cantidad = esForex()
       ? `${lots.toFixed(2)} ${t('trade.lotes')}`
@@ -532,8 +572,12 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     const r = rectGrafico();
     const d = root.getBoundingClientRect();
     const anchoMax = Math.min(360, r.width - 16);
+    const altoViewport = typeof window !== 'undefined' ? window.innerHeight : r.height;
+    // Medir el alto natural sin el tope anterior: el contenido manda.
+    panel.style.maxHeight = 'none';
     let left = 0;
     let top = 0;
+    let ph = 0;
 
     if (edge === 'left' || edge === 'right') {
       const disponible =
@@ -542,7 +586,7 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
         // Cabe al lado de la barra: no la tapa.
         panel.style.width = `${Math.min(360, disponible)}px`;
         const pw = panel.offsetWidth;
-        const ph = panel.offsetHeight;
+        ph = panel.offsetHeight;
         left = edge === 'left' ? d.right + 8 : d.left - pw - 8;
         top = d.top;
         if (edge === 'right' && left < r.left + 8) left = d.right + 8;
@@ -551,30 +595,40 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
       } else {
         // Móvil estrecho: hoja inferior, como el Trade sheet de LuxAlgo.
         panel.style.width = `${anchoMax}px`;
-        const ph = panel.offsetHeight;
+        ph = panel.offsetHeight;
         left = r.left + 8;
         top = Math.max(r.top + 8, r.bottom - ph - 8);
       }
     } else {
       panel.style.width = `${anchoMax}px`;
       const pw = panel.offsetWidth;
-      const ph = panel.offsetHeight;
+      ph = panel.offsetHeight;
+      // En pantallas bajas el alto natural manda sobre el gráfico: el
+      // objetivo es que todo el panel quepa en el viewport sin scroll.
+      const altoViewport2 = typeof window !== 'undefined' ? window.innerHeight : r.height;
       if (edge === 'top') {
         top = d.bottom + 8;
         left = d.left + d.width / 2 - pw / 2;
-        if (top + ph > r.bottom - 8) top = d.top - ph - 8;
+        if (top + ph > altoViewport2 - 8) top = altoViewport2 - ph - 8;
       } else {
         top = d.top - ph - 8;
         left = d.left + d.width / 2 - pw / 2;
-        if (top < r.top + 8) top = d.bottom + 8;
+        if (top < 8) top = 8;
       }
       left = clamp(left, r.left + 8, Math.max(r.left + 8, r.right - pw - 8));
-      top = clamp(top, r.top + 8, Math.max(r.top + 8, r.bottom - ph - 8));
+      top = clamp(top, 8, Math.max(8, altoViewport2 - ph - 8));
     }
 
+    // El tope es el viewport, no solo el gráfico: en pantallas bajas el
+    // panel completo (con cuenta y botón) debe verse sin scroll interno.
+    // `ph` ya es el alto natural medido sin tope: se respeta entero si cabe
+    // en el viewport (con 8px de aire por lado); solo se recorta si no cabe.
+    const altoMax = Math.max(240, Math.min(ph, altoViewport - 16));
+    panel.style.maxHeight = `${altoMax}px`;
+    const phReal = panel.offsetHeight;
+    top = clamp(top, 8, Math.max(8, altoViewport - phReal - 8));
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
-    panel.style.maxHeight = `${Math.max(240, r.height - 24)}px`;
   }
 
   function fijarPreciosPorDefecto(): void {
@@ -607,6 +661,7 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     simbolo = contexto.symbol;
     spec = contexto.spec;
     entry = contexto.price;
+    cuentaNativa = contexto.cuenta;
     if (!capitalTocado && contexto.capital > 0) capital = contexto.capital;
     if (!(capital > 0)) capital = 1000;
 
@@ -644,6 +699,11 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
   function toggleOperacion(): void {
     if (abierto) cerrarOperacion();
     else abrirOperacion();
+  }
+
+  function actualizarCuenta(cuenta: AccountSummary | null): void {
+    cuentaNativa = cuenta;
+    if (abierto) pintarCuenta();
   }
 
   function actualizarPrecio(nuevo: number): void {
@@ -944,6 +1004,7 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     abrirOperacion,
     cerrarOperacion,
     actualizarPrecio,
+    actualizarCuenta,
     reposicionar: () => {
       aplicarPosicion();
       if (abierto) posicionarPanel();

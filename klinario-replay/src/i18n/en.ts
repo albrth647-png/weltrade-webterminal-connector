@@ -78,6 +78,13 @@ export const en: Record<Clave, string> = {
   'trade.errorPrecioStop': 'Enter the trigger price (greater than zero).',
   'trade.errorStopLimiteCompra': 'On a buy stop-limit, the trigger goes above the market and the limit at or above it.',
   'trade.errorStopLimiteVenta': 'On a sell stop-limit, the trigger goes below the market and the limit at or below it.',
+  'trade.cuenta': 'Simulated account',
+  'trade.cuentaSaldo': 'Balance',
+  'trade.cuentaEquity': 'Equity',
+  'trade.cuentaPnl': 'Floating P&L',
+  'trade.cuentaMargenUsado': 'Used margin',
+  'trade.cuentaMargenLibre': 'Free margin',
+  'trade.cuentaNivel': 'Margin level',
 
   // -------------------------------------------------------------------- pwa
   'pwa.actualizacion': 'New version available',

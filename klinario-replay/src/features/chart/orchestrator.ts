@@ -8,6 +8,7 @@
 
 import { PaperExecutionAdapter } from '@tradecanvas/chart';
 import type {
+  AccountSummary,
   FillEvent,
   OHLCBar,
   SymbolInfo,
@@ -319,7 +320,16 @@ export function crearChart(ctx: Dep): ChartApi {
     // pintado ya nazca con esta config.
     widget.getChart().setTradingConfig(configTradingNativa(info.pricePrecision ?? 2));
 
-    paper = new PaperExecutionAdapter({ markPrice: last.close });
+    // Paso 3: cuenta simulada con saldo. Balance = capital del diario,
+    // apalancamiento 100 de bróker forex y multiplicador de la ficha. Sin
+    // comisión en el papel: los costes se aplican una sola vez al cerrar,
+    // en el diario (decisión Paso 2). Sin stop-out en este paso.
+    paper = new PaperExecutionAdapter({
+      markPrice: last.close,
+      balance: journal.capital(),
+      leverage: 100,
+      multiplier: spec.multiplier,
+    });
     widget.getChart().connectExecution(paper, { brackets: 'place' });
     paper.setMarkPrice(last.close, last.time);
     // La libreria solo alimenta el precio actual del manager en replay o
@@ -335,6 +345,11 @@ export function crearChart(ctx: Dep): ChartApi {
       journal.sincronizarPosiciones(event.data);
       if (dom.sheet.open) void journal.render();
     });
+    paper.on<AccountSummary>('account', (event) => {
+      bus.emit('cuenta:changed', { cuenta: event.data });
+    });
+    bus.emit('cuenta:changed', { cuenta: paper.getAccount() });
+
     const chart = widget.getChart();
     // Un clic accidental sobre una vela no debe desplazar el punto del replay:
     // el backtesting solo avanza con Play/Pausa o con el botón Replay.
@@ -673,6 +688,7 @@ export function crearChart(ctx: Dep): ChartApi {
     indiceDesde,
     replayDesdeVisible,
     colocarOrden,
+    cuenta: () => paper?.getAccount() ?? null,
     conectarCaptura,
     desconectarCaptura,
     actualizarSubtitulo,

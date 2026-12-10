@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { InstrumentSpec } from '../src/data/instruments';
-
 import {
   excesoPorMinimo,
   lotesDesdeRiesgo,
-  trailingDesdeTicks,  previewPorNiveles,  redondearLotes,
+  previewPorNiveles,
+  redondearLotes,
+  resumenCuenta,
   riesgoDesdeLotes,
   riesgoPorLote,
+  trailingDesdeTicks,
 } from '../src/features/dock/riesgo';
 
 describe('riesgo de la operación', () => {
@@ -118,6 +120,51 @@ describe('riesgo de la operación', () => {
     expect(preview.riesgoNeto).toBeCloseTo(10 + 2, 6);
     expect(preview.beneficioNeto).toBeCloseTo(20 - 2, 6);
     expect(preview.rrNeto).toBeCloseTo(18 / 12, 6);
+  });
+
+  // Paso 3: la sección Cuenta lee el resumen nativo del papel. Sin cuenta
+  // refleja el capital del diario en reposo; con cuenta, proyecta los campos
+  // del motor sin tocarlos (el papel ya lleva costes fuera).
+  it('Paso 3: resumenCuenta sin cuenta refleja el capital en reposo', () => {
+    expect(resumenCuenta(null, 1_000)).toEqual({
+      saldo: 1_000,
+      equity: 1_000,
+      pnlAbierto: 0,
+      margenUsado: 0,
+      margenLibre: 1_000,
+      nivelMargen: null,
+    });
+    expect(resumenCuenta(null, 0).saldo).toBe(0);
+    expect(resumenCuenta(null, Number.NaN).saldo).toBe(0);
+  });
+
+  it('Paso 3: resumenCuenta proyecta la cuenta del papel', () => {
+    const resumen = resumenCuenta(
+      {
+        balance: 1_050,
+        equity: 1_080,
+        unrealisedPnl: 30,
+        marginUsed: 55,
+        freeMargin: 1_025,
+        marginLevel: 19.63,
+      },
+      1_000,
+    );
+    expect(resumen).toEqual({
+      saldo: 1_050,
+      equity: 1_080,
+      pnlAbierto: 30,
+      margenUsado: 55,
+      margenLibre: 1_025,
+      nivelMargen: 19.63,
+    });
+    // Sin marginLevel (sin posiciones) el nivel queda en null, no inventado.
+    expect(
+      resumenCuenta(
+        { balance: 900, equity: 900, unrealisedPnl: 0, marginUsed: 0, freeMargin: 900 },
+        1_000,
+      ).nivelMargen,
+    ).toBeNull();
   });
 
   it('convierte el riesgo de una cotización en yenes a dólares', () => {

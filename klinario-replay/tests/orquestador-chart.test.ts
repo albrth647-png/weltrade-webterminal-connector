@@ -6,6 +6,7 @@ import type { InstrumentSpec } from '../src/data/instruments';
 type Manejador = (dato: unknown) => void;
 
 const h = vi.hoisted(() => ({
+  cuentaPaper: null as unknown,
   widgets: [] as Array<Record<string, unknown>>,
   papers: [] as Array<Record<string, unknown>>,
   feeds: [] as Array<Record<string, unknown>>,
@@ -23,6 +24,7 @@ vi.mock('@tradecanvas/chart', () => {
     manejadores = new Map<string, Manejador[]>();
     setMarkPrice = vi.fn();
     placeOrder = vi.fn(async () => undefined);
+    getAccount = vi.fn(() => h.cuentaPaper);
     constructor(public opciones: unknown) {
       h.papers.push(this as unknown as Record<string, unknown>);
     }
@@ -159,6 +161,7 @@ describe('gráfico', () => {
     h.barras = [vela(1_000, 1.1), vela(2_000, 1.12), vela(3_000, 1.14)];
     h.fuente = null;
     h.captura.llamadas.length = 0;
+    h.cuentaPaper = null;
     h.captura.desconectar = vi.fn();
     h.captura.diferida = null;
     vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
@@ -904,7 +907,52 @@ describe('gráfico', () => {
     });
   });
 
+  // Paso 3: al cargar, el papel nace con cuenta (balance = capital del diario,
+  // apalancamiento 100 de bróker forex y multiplicador de la ficha), `cuenta()`
+  // lee su resumen y cada evento `account` del papel se traduce al bus.
+  test('Paso 3: el papel se crea con cuenta y cuenta() la lee', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset('EURUSD'));
 
+    const opciones = (h.papers[0] as { opciones: Record<string, unknown> }).opciones;
+    expect(opciones).toMatchObject({ balance: 1_000, leverage: 100 });
+    expect(opciones.multiplier).toBeTypeOf('number');
+
+    const resumen = {
+      balance: 1_000,
+      equity: 1_010,
+      unrealisedPnl: 10,
+      realisedPnl: 0,
+      marginUsed: 11,
+      freeMargin: 999,
+      commission: 0,
+    };
+    h.cuentaPaper = resumen;
+    expect(chart.cuenta()).toEqual(resumen);
+  });
+
+  test('Paso 3: el evento account del papel emite cuenta:changed en el bus', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset('EURUSD'));
+    const recibidos: unknown[] = [];
+    ctx.bus.on('cuenta:changed', (dato) => recibidos.push(dato));
+
+    const resumen = {
+      balance: 990,
+      equity: 985,
+      unrealisedPnl: -5,
+      realisedPnl: -10,
+      marginUsed: 11,
+      freeMargin: 974,
+      commission: 0,
+    };
+    const paper = h.papers[0] as { disparar(tipo: string, dato: unknown): void };
+    paper.disparar('account', resumen);
+
+    expect(recibidos).toEqual([{ cuenta: resumen }]);
+  });
 
   test('colocarOrden con precio de marca cero devuelve no_price', async () => {
     const ctx = ctxFalso();

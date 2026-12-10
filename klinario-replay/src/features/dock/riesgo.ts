@@ -68,6 +68,60 @@ export function trailingDesdeTicks(ticks: number, tickSize: number): number {
   return ticks * tickSize;
 }
 
+export type ResumenCuenta = {
+  saldo: number;
+  equity: number;
+  pnlAbierto: number;
+  margenUsado: number;
+  margenLibre: number;
+  nivelMargen: number | null;
+};
+
+/**
+ * Paso 3: lectura de la cuenta simulada para el panel del dock.
+ *
+ * Proyecto el resumen nativo del papel (`balance/equity/unrealisedPnl/
+ * marginUsed/freeMargin/marginLevel`) a los nombres de la casa. Sin cuenta
+ * (papel sin saldo) refleja el capital del diario como saldo en reposo: la
+ * sección Cuenta nunca miente — si el papel no lleva cuenta, se ve el capital
+ * que se fijaría al cargar. `nivelMargen` solo existe con margen usado.
+ */
+export function resumenCuenta(
+  cuenta: {
+    balance: number;
+    equity: number;
+    unrealisedPnl: number;
+    marginUsed: number;
+    freeMargin: number;
+    marginLevel?: number;
+  } | null,
+  capital: number,
+): ResumenCuenta {
+  const reposo = Number.isFinite(capital) && capital > 0 ? capital : 0;
+  if (!cuenta) {
+    return {
+      saldo: reposo,
+      equity: reposo,
+      pnlAbierto: 0,
+      margenUsado: 0,
+      margenLibre: reposo,
+      nivelMargen: null,
+    };
+  }
+  const limpio = (v: number): number => (Number.isFinite(v) ? v : 0);
+  return {
+    saldo: limpio(cuenta.balance),
+    equity: limpio(cuenta.equity),
+    pnlAbierto: limpio(cuenta.unrealisedPnl),
+    margenUsado: limpio(cuenta.marginUsed),
+    margenLibre: limpio(cuenta.freeMargin),
+    nivelMargen:
+      typeof cuenta.marginLevel === 'number' && Number.isFinite(cuenta.marginLevel)
+        ? cuenta.marginLevel
+        : null,
+  };
+}
+
 export type PreviewNiveles = {
   riesgoNeto: number;
   beneficioNeto: number;
