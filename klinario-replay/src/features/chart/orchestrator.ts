@@ -12,6 +12,7 @@ import type {
   OHLCBar,
   SymbolInfo,
   TimeFrame,
+  TradingConfig,
   TradingPosition,
 } from '@tradecanvas/chart';
 import {
@@ -33,7 +34,7 @@ import { toBars } from '../../data/csv';
 import { DataFeed, getCatalog, IndexedDbM1Store } from '../../data/sources';
 import { inferInstrument, type AssetClass } from '../../data/instruments';
 import { CHART_CODIGO, type Idioma } from '../../i18n/claves.ts';
-import { fechaCorta, idioma, num, t, tn } from '../../i18n/t.ts';
+import { fechaCorta, idioma, locale, num, t, tn } from '../../i18n/t.ts';
 import { ALL_TIMEFRAMES, TF_MINUTES, tfLabel } from '../../shared/timeframe';
 import { instalarPips as instalarPipsMod } from './pips';
 import { conectarCaptura as conectarCapturaMod, desconectarCaptura as desconectarCapturaMod } from './captura';
@@ -89,6 +90,65 @@ function precisionDePrecio(tickSize: number): number {
   // 0.0001 -> 4, 0.01 -> 2, 0.25 -> 2, 0.1 -> 1; con topes de seguridad.
   const decimales = Math.max(0, Math.round(-Math.log10(tickSize)));
   return Math.min(8, decimales);
+}
+
+/**
+ * Contrato minimo que la libreria pasa a `positionLabel`.
+ *
+ * `PositionLabelContext` no se reexporta desde `@tradecanvas/chart` en
+ * 2.17.1, asi que se declara local con solo los campos usados. Si la
+ * libreria cambia el contrato, `TradingConfig['positionLabel']` lo delata
+ * en el typecheck al asignar esta funcion.
+ */
+type ContextoEtiquetaPosicion = {
+  side: 'buy' | 'sell';
+  openQuantity: number;
+  pnl: number;
+  pnlPct: number;
+};
+
+/**
+ * Paso 1: etiqueta nativa de posicion en el grafico.
+ *
+ * El contexto `{pnl}` de la libreria es diferencia de precio x cantidad, sin
+ * multiplicador ni conversion de divisa: coincide con el diario solo en
+ * futuros/acciones con `multiplier = 1` y divisa de cuenta = divisa del
+ * activo. En forex el valor de etiqueta y el del diario difieren a proposito
+ * (el diario es la cuenta; la etiqueta es lectura rapida del grafico).
+ */
+function etiquetaPosicion(ctx: ContextoEtiquetaPosicion): string {
+  const lado = ctx.side === 'buy' ? t('trade.comprar') : t('trade.vender');
+  const pnl = new Intl.NumberFormat(locale(), {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    signDisplay: 'exceptZero',
+  }).format(ctx.pnl);
+  const pct = new Intl.NumberFormat(locale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+    signDisplay: 'exceptZero',
+  }).format(ctx.pnlPct);
+  return `${lado} ${ctx.openQuantity} | ${pnl} (${pct}%)`;
+}
+
+/** Config nativa explicita del grafico (Paso 1). Pura: testeable sin widget. */
+export function configTradingNativa(precision: number): Partial<TradingConfig> {
+  return {
+    pricePrecision: precision,
+    positionLabel: etiquetaPosicion,
+    // Botones escritos a proposito: si upstream cambia sus defaults, el
+    // comportamiento del simulador no cambia en silencio.
+    lineButtons: {
+      cancel: true,
+      close: true,
+      reverse: true,
+      removeStops: true,
+      trailStop: true,
+      addStops: true,
+    },
+    // Flechas de ejecucion donde se llenaron las ordenes.
+    fillMarks: true,
+  };
 }
 
 export function crearChart(ctx: Dep): ChartApi {
@@ -252,9 +312,21 @@ export function crearChart(ctx: Dep): ChartApi {
 
     markPrice = last.close;
     bus.emit('precio:changed', { precio: markPrice });
+
+    // Paso 1: precision de la ficha en las etiquetas de trading, texto de
+    // posicion localizado con P&L/%, botones sobre las lineas y flechas de
+    // ejecucion. Se fija antes de conectar la ejecucion para que el primer
+    // pintado ya nazca con esta config.
+    widget.getChart().setTradingConfig(configTradingNativa(info.pricePrecision ?? 2));
+
     paper = new PaperExecutionAdapter({ markPrice: last.close });
     widget.getChart().connectExecution(paper, { brackets: 'place' });
     paper.setMarkPrice(last.close, last.time);
+    // La libreria solo alimenta el precio actual del manager en replay o
+    // stream (`followLivePrice`); con datos cargados estaticos quedaria en
+    // `null` y la etiqueta de posicion saldria sin P&L («Long»). Se fija el
+    // cierre de la ultima vela: es el mismo precio que marca el papel.
+    widget.getChart().setCurrentPrice(last.close);
 
     paper.on<FillEvent>('fill', (event) => {
       void journal.registrarFill(event.data).catch(() => undefined);

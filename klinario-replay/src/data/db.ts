@@ -24,7 +24,8 @@ export type TradeRecord = {
   r: number | null;
   openedAt: number;
   closedAt: number;
-  reason: 'stopLoss' | 'takeProfit' | 'close' | 'reverse' | 'order' | 'manual';
+  // 'liquidation' llega con @tradecanvas 3.x (stop-out del papel por margen).
+  reason: 'stopLoss' | 'takeProfit' | 'close' | 'reverse' | 'order' | 'manual' | 'liquidation';
 };
 
 const DB_NAME = 'fx-replay';

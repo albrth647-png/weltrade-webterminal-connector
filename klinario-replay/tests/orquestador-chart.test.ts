@@ -53,6 +53,8 @@ vi.mock('@tradecanvas/chart/widget', () => {
         setSymbolInfo: vi.fn(),
         setHistoryLoader: vi.fn(),
         setVisibleRange: vi.fn(),
+        setTradingConfig: vi.fn(),
+        setCurrentPrice: vi.fn(),
         connectExecution: vi.fn(),
         disconnectExecution: vi.fn(),
         getPositions: vi.fn(() => [{ id: 'p1', stopLoss: 1.05, takeProfit: 1.2 }]),
@@ -571,6 +573,64 @@ describe('gráfico', () => {
     }).opciones;
     expect(opciones.symbols[0].type).toBe('crypto');
     expect(opciones.symbols[0].pricePrecision).toBe(2);
+  });
+
+  test('Paso 1: la etiqueta nativa usa precisión de ficha, botones y P&L localizado', async () => {
+    const ctx = ctxFalso();
+    await crearChart(() => ctx).cargar(dataset('EURUSD'));
+
+    const chartFalso = (h.widgets[0] as {
+      chart: { setTradingConfig: ReturnType<typeof vi.fn>; setCurrentPrice: ReturnType<typeof vi.fn> };
+    }).chart;
+    expect(chartFalso.setTradingConfig).toHaveBeenCalledTimes(1);
+    // Sin precio actual en el manager estático la etiqueta sale sin P&L.
+    expect(chartFalso.setCurrentPrice).toHaveBeenCalledTimes(1);
+
+    const cfg = chartFalso.setTradingConfig.mock.calls[0][0] as {
+      pricePrecision: number;
+      fillMarks: boolean;
+      lineButtons: Record<string, boolean>;
+      positionLabel: (ctx: Record<string, unknown>) => string;
+    };
+    expect(cfg.pricePrecision).toBe(4); // EURUSD: tickSize 0.0001.
+    expect(cfg.fillMarks).toBe(true);
+    expect(cfg.lineButtons).toEqual({
+      cancel: true,
+      close: true,
+      reverse: true,
+      removeStops: true,
+      trailStop: true,
+      addStops: true,
+    });
+
+    const etiqueta = cfg.positionLabel;
+    expect(
+      etiqueta({
+        side: 'buy',
+        quantity: 0.01,
+        closedQuantity: 0,
+        openQuantity: 0.01,
+        entryPrice: 1.1,
+        currentPrice: 1.102,
+        pnl: 2,
+        pnlPct: -1.234,
+        precision: 4,
+      }),
+    ).toMatch(/^Comprar 0\.01 \| \+2[.,]00 \(-1[.,]2%\)$/);
+
+    expect(
+      etiqueta({
+        side: 'sell',
+        quantity: 1,
+        closedQuantity: 0,
+        openQuantity: 1,
+        entryPrice: 100,
+        currentPrice: 99,
+        pnl: -10,
+        pnlPct: 3.456,
+        precision: 2,
+      }),
+    ).toMatch(/^Vender 1 \| -10[.,]00 \(\+3[.,]5%\)$/);
   });
 
   test('una ficha sin divisa cae a USD y una temporalidad rara a 1m', async () => {

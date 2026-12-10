@@ -282,7 +282,9 @@ export function crearDiario(ctx: Dep): JournalApi {
       : event.reason === 'close' ||
         event.reason === 'stopLoss' ||
         event.reason === 'takeProfit' ||
-        event.reason === 'reverse';
+        event.reason === 'reverse' ||
+        // 3.x: el stop-out del papel cierra la posición como liquidación.
+        event.reason === 'liquidation';
 
     if (!closing) {
       openPositions.set(key, {
