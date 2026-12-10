@@ -594,6 +594,10 @@ export function crearChart(ctx: Dep): ChartApi {
       stopPrice = orden.stopPrice as number;
     }
     try {
+      // Paso 5: la intención del ticket se anota en el diario ANTES de llamar
+      // al papel, para que el fill de apertura la consuma. Sin intención no
+      // se toca el diario. El papel nunca ve la intención.
+      if (orden.intencion) ctx().journal.anotarIntencion(orden.intencion);
       await paper.placeOrder({
         side: orden.side,
         type: tipo,

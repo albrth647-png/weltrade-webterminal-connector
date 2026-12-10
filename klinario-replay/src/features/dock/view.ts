@@ -9,7 +9,7 @@
 import type { AccountSummary } from '@tradecanvas/chart';
 
 import type { InstrumentSpec } from '../../data/instruments';
-import type { OrdenMercado, ResultadoOrden, TipoOrden } from '../../app/ports';
+import type { Intencion, OrdenMercado, ResultadoOrden, TipoOrden } from '../../app/ports';
 import { locale, t } from '../../i18n/t.ts';
 import {
   contratoPorLote,
@@ -227,6 +227,20 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
       <span>${t('trade.beneficio')} <b id="dpRewardOut">$0.00</b></span>
       <span>R:R <b id="dpRr">—</b></span>
     </div>
+    <section class="trade-intencion" aria-label="${t('trade.intencion')}">
+      <h3>${t('trade.intencion')}</h3>
+      <div class="trade-grid">
+        <label>${t('trade.setup')}
+          <input id="dpSetup" type="text" maxlength="120" autocomplete="off" />
+        </label>
+        <label>${t('trade.invalidacion')}
+          <input id="dpInvalidacion" type="text" maxlength="120" autocomplete="off" />
+        </label>
+      </div>
+      <label>${t('trade.nota')}
+        <textarea id="dpNota" rows="2" maxlength="500" autocomplete="off"></textarea>
+      </label>
+    </section>
     <section class="trade-account" aria-label="${t('trade.cuenta')}">
       <h3>${t('trade.cuenta')}</h3>
       <div class="trade-account-grid">
@@ -275,6 +289,9 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
   const dpRiskOut = nodo<HTMLElement>('#dpRiskOut');
   const dpRewardOut = nodo<HTMLElement>('#dpRewardOut');
   const dpRr = nodo<HTMLElement>('#dpRr');
+  const dpSetup = nodo<HTMLInputElement>('#dpSetup');
+  const dpInvalidacion = nodo<HTMLInputElement>('#dpInvalidacion');
+  const dpNota = nodo<HTMLTextAreaElement>('#dpNota');
   const dpAccBalance = nodo<HTMLElement>('#dpAccBalance');
   const dpAccEquity = nodo<HTMLElement>('#dpAccEquity');
   const dpAccPnl = nodo<HTMLElement>('#dpAccPnl');
@@ -312,6 +329,25 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+
+  /** Paso 5: intención leída del ticket. Vacía = sin campo (no bloquea operar). */
+  function intencionActual(): Intencion | undefined {
+    const setup = dpSetup.value.trim();
+    const invalidacion = dpInvalidacion.value.trim();
+    const nota = dpNota.value.trim();
+    if (!setup && !invalidacion && !nota) return undefined;
+    return {
+      ...(setup ? { setup } : {}),
+      ...(invalidacion ? { invalidacion } : {}),
+      ...(nota ? { nota } : {}),
+    };
+  }
+
+  function limpiarIntencion(): void {
+    dpSetup.value = '';
+    dpInvalidacion.value = '';
+    dpNota.value = '';
+  }
 
   function dinero(valor: number): string {
     return `$${fmt.format(Number.isFinite(valor) ? valor : 0)}`;
@@ -974,9 +1010,11 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
         stopLoss: sl,
         takeProfit: tp,
         ...(trailingStop > 0 ? { trailingStop } : {}),
+        ...((intencionActual()) ? { intencion: intencionActual() } : {}),
       });
       if (resultado.ok) {
         acciones.aviso(t('trade.ok'));
+        limpiarIntencion();
         cerrarOperacion();
       } else {
         mostrarError(t('trade.error', { detalle: resultado.motivo }));

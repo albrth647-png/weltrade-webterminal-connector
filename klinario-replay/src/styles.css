@@ -498,6 +498,52 @@ dialog#lib::backdrop { background: rgba(4, 6, 10, 0.6); backdrop-filter: blur(3p
 .trade-summary span { display: flex; flex-direction: column; gap: 2px; }
 .trade-summary b { color: var(--text); font-size: 12.5px; font-weight: 700; }
 
+/* Paso 5: sección de intención opcional del ticket (setup/invalidación/nota). */
+.trade-intencion {
+  margin-bottom: 2px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+
+.trade-intencion h3 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+/* La nota es la única excepción: textarea de dos filas en vez de input de 30px. */
+.trade-panel textarea {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.trade-panel textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Paso 5: intención leída en cada fila del diario (segunda línea, grid completo). */
+.trade .intent {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .trade-account {
   margin-bottom: 2px;
   padding: 3px 0;

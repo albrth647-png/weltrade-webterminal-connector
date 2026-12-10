@@ -946,6 +946,47 @@ describe('gráfico', () => {
     });
   });
 
+  // Paso 5: la intención del ticket (setup/invalidación/nota) se anota en el
+  // diario ANTES de llamar al papel, para que el fill de apertura la encuentre.
+  test('Paso 5: colocarOrden anota la intencion en el diario antes del papel', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset());
+    const paper = h.papers[0] as { placeOrder: ReturnType<typeof vi.fn> };
+    (ctx.journal as unknown as { anotarIntencion: ReturnType<typeof vi.fn> }).anotarIntencion.mockClear();
+
+    await expect(
+      chart.colocarOrden({
+        side: 'buy',
+        quantity: 1,
+        intencion: { setup: 'Ruptura', invalidacion: 'Bajo el mínimo', nota: 'Plan fijo' },
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    const j = ctx.journal as unknown as { anotarIntencion: ReturnType<typeof vi.fn> };
+    expect(j.anotarIntencion).toHaveBeenCalledTimes(1);
+    expect(j.anotarIntencion).toHaveBeenCalledWith({ setup: 'Ruptura', invalidacion: 'Bajo el mínimo', nota: 'Plan fijo' });
+    // El papel recibe la orden sin intención: es asunto del diario, no del motor.
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'buy',
+      type: 'market',
+      price: 1.14,
+      quantity: 1,
+    });
+  });
+
+  test('Paso 5: sin intencion no se anota nada en el diario', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset());
+    (ctx.journal as unknown as { anotarIntencion: ReturnType<typeof vi.fn> }).anotarIntencion.mockClear();
+
+    await expect(chart.colocarOrden({ side: 'buy', quantity: 1 })).resolves.toEqual({ ok: true });
+
+    const j = ctx.journal as unknown as { anotarIntencion: ReturnType<typeof vi.fn> };
+    expect(j.anotarIntencion).not.toHaveBeenCalled();
+  });
+
   test('colocarOrden traduce el error del adaptador (Error y valor no-Error)', async () => {
     const ctx = ctxFalso();
     const chart = crearChart(() => ctx);

@@ -9,7 +9,7 @@
 import type { FillEvent, TradingPosition } from '@tradecanvas/chart';
 
 import { porId } from '../../app/dom';
-import type { Dep, JournalApi } from '../../app/ports';
+import type { Dep, Intencion, JournalApi } from '../../app/ports';
 import type { TradeRecord } from '../../data/db';
 import {
   applyCosts,
@@ -185,6 +185,10 @@ type OpenPosition = {
   openedAt: number;
   mfe: number;
   mae: number;
+  /** Intención escrita en el ticket al abrir (Paso 5); sale al cerrar. */
+  setup?: string;
+  invalidacion?: string;
+  nota?: string;
 };
 
 export function crearDiario(ctx: Dep): JournalApi {
@@ -196,6 +200,25 @@ export function crearDiario(ctx: Dep): JournalApi {
   const openPositions = new Map<string, OpenPosition>();
   /** Ids ya anotados, para no duplicar si llega un segundo fill del mismo cierre. */
   const loggedPositions = new Set<string>();
+  /**
+   * Paso 5: intenciones del ticket esperando su apertura, en orden de envío.
+   * El papel no conserva `clientOrderId` ni `meta` en la orden creada (verificado
+   * en `take()` de 3.13.0), así que sin correlación por id la intención se
+   * consume FIFO en el primer fill de apertura. Tope 50: una orden rechazada
+   * o nunca ejecutada no puede acumular basura (descarta las más viejas).
+   */
+  const intencionesPendientes: Intencion[] = [];
+  function anotarIntencion(intencion: Intencion): void {
+    const limpia: Intencion = {
+      ...(intencion.setup?.trim() ? { setup: intencion.setup.trim() } : {}),
+      ...(intencion.invalidacion?.trim() ? { invalidacion: intencion.invalidacion.trim() } : {}),
+      ...(intencion.nota?.trim() ? { nota: intencion.nota.trim() } : {}),
+    };
+    // Sin ningún campo con texto no hay nada que anotar.
+    if (!limpia.setup && !limpia.invalidacion && !limpia.nota) return;
+    intencionesPendientes.push(limpia);
+    if (intencionesPendientes.length > 50) intencionesPendientes.shift();
+  }
   let lastJournalPaint = 0;
   /**
    * R7-2: ultimo lote leido de IndexedDB para el repintado del replay
@@ -287,6 +310,7 @@ export function crearDiario(ctx: Dep): JournalApi {
         event.reason === 'liquidation';
 
     if (!closing) {
+      const intencion = intencionesPendientes.shift();
       openPositions.set(key, {
         id: key,
         entry: event.price,
@@ -295,6 +319,9 @@ export function crearDiario(ctx: Dep): JournalApi {
         openedAt: event.time,
         mfe: 0,
         mae: 0,
+        ...(intencion?.setup ? { setup: intencion.setup } : {}),
+        ...(intencion?.invalidacion ? { invalidacion: intencion.invalidacion } : {}),
+        ...(intencion?.nota ? { nota: intencion.nota } : {}),
       });
       if (dom.sheet.open) await render();
       return;
@@ -365,6 +392,9 @@ export function crearDiario(ctx: Dep): JournalApi {
       mae: position.mae,
       currency: spec?.currency,
       fxRate: tipoCambio(spec?.currency),
+      ...(position.setup ? { setup: position.setup } : {}),
+      ...(position.invalidacion ? { invalidacion: position.invalidacion } : {}),
+      ...(position.nota ? { nota: position.nota } : {}),
       openedAt: position.openedAt,
       closedAt: event.time,
       reason: event.reason ?? 'close',
@@ -1043,6 +1073,7 @@ export function crearDiario(ctx: Dep): JournalApi {
     renderLimitado,
     refreshBadge,
     registrarFill,
+    anotarIntencion,
     renderCoach,
     ficha: () => ficha,
     usarFicha: cambiarFicha,

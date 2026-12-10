@@ -182,6 +182,39 @@ describe('diario', () => {
     expect(hechos).toEqual([1]);
   });
 
+  // Paso 5: la intención anotada al enviar la orden (setup, invalidación,
+  // nota) se guarda en la posición abierta y sale en el TradeRecord al
+  // cerrar. Sin intención, la operación se guarda igual, sin esos campos.
+  test('Paso 5: la intención de la apertura persiste en el cierre', async () => {
+    const ctx = ctxFalso();
+    const store = ctx.store as unknown as Espias;
+    const diario = crearDiario(() => ctx);
+    ctx.estado.set({ dataset: dataset() });
+
+    diario.anotarIntencion({ setup: 'Ruptura con retest', invalidacion: 'Cierre bajo el mínimo', nota: 'Sin FOMO' });
+    await diario.registrarFill(fill());
+    await diario.registrarFill(fill({ side: 'sell', price: 1.12, time: 2_000, reason: 'close' }));
+
+    const guardada = store.addTrade.mock.calls[0][0] as TradeRecord;
+    expect(guardada.setup).toBe('Ruptura con retest');
+    expect(guardada.invalidacion).toBe('Cierre bajo el mínimo');
+    expect(guardada.nota).toBe('Sin FOMO');
+  });
+
+  test('Paso 5: sin intención la operación se guarda igual, sin campos de intención', async () => {
+    const ctx = ctxFalso();
+    const store = ctx.store as unknown as Espias;
+    const diario = crearDiario(() => ctx);
+
+    await diario.registrarFill(fill());
+    await diario.registrarFill(fill({ side: 'sell', price: 1.12, time: 2_000, reason: 'close' }));
+
+    const guardada = store.addTrade.mock.calls[0][0] as TradeRecord;
+    expect(guardada.setup).toBeUndefined();
+    expect(guardada.invalidacion).toBeUndefined();
+    expect(guardada.nota).toBeUndefined();
+  });
+
   test('ignora un segundo fill de cierre del mismo id', async () => {
     const ctx = ctxFalso();
     const store = ctx.store as unknown as Espias;

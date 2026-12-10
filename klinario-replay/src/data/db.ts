@@ -22,6 +22,12 @@ export type TradeRecord = {
   pnl: number;
   risk: number;
   r: number | null;
+  /** Intención escrita en el ticket al abrir (Paso 5). Ausente si no se escribió. */
+  setup?: string;
+  /** Invalidación escrita en el ticket al abrir (Paso 5). */
+  invalidacion?: string;
+  /** Nota libre escrita en el ticket al abrir (Paso 5). */
+  nota?: string;
   openedAt: number;
   closedAt: number;
   // 'liquidation' llega con @tradecanvas 3.x (stop-out del papel por margen).
