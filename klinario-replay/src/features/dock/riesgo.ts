@@ -14,6 +14,8 @@ export type DatosRiesgo = {
   conversion: number;
 };
 
+import { applyCosts, hasCosts, type InstrumentSpec } from '../../data/instruments';
+
 export function contratoPorLote(assetClass: string | undefined): number {
   return assetClass === 'forex' ? 100_000 : 1;
 }
@@ -55,4 +57,58 @@ export function excesoPorMinimo(objetivo: number, datos: DatosRiesgo, minimo = 0
   const ideal = lotesDesdeRiesgo(objetivo, datos);
   if (!(ideal > 0) || ideal >= minimo) return 0;
   return riesgoDesdeLotes(minimo, datos) - objetivo;
+}
+
+/**
+ * Trailing pedido en ticks de la ficha → distancia en precio para el papel.
+ * Sin ticks válidos o sin tickSize no hay trailing (0 = desactivado).
+ */
+export function trailingDesdeTicks(ticks: number, tickSize: number): number {
+  if (!Number.isFinite(ticks) || !Number.isFinite(tickSize) || ticks <= 0 || tickSize <= 0) return 0;
+  return ticks * tickSize;
+}
+
+export type PreviewNiveles = {
+  riesgoNeto: number;
+  beneficioNeto: number;
+  /** Beneficio neto / riesgo neto. `0` cuando el riesgo neto no es positivo. */
+  rrNeto: number;
+};
+
+/**
+ * P&L por nivel ANTES de enviar, con la convención del diario (`applyCosts`).
+ *
+ * Una sola fuente de costes: el papel no cobra comisión de cuenta y el diario
+ * aplica spread/slippage/comisión al cerrar; el preview usa la misma fórmula,
+ * así que lo que se ve antes coincide con lo que se registra después. A coste
+ * cero de la ficha el neto es el bruto de siempre. La divisa de salida es la
+ * del activo (como en `applyCosts` sin `fxRate`): la vista convierte a cuenta
+ * con su `conversion()` habitual, igual que ya hacía riesgo/beneficio.
+ */
+export function previewPorNiveles(entrada: {
+  side: 'buy' | 'sell';
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  quantity: number;
+  spec: InstrumentSpec;
+}): PreviewNiveles {
+  const { side, entry, stopLoss, takeProfit, quantity, spec } = entrada;
+  const valido =
+    Number.isFinite(entry) && entry > 0 &&
+    Number.isFinite(stopLoss) && stopLoss > 0 &&
+    Number.isFinite(takeProfit) && takeProfit > 0 &&
+    Number.isFinite(quantity) && quantity > 0;
+  if (!valido) return { riesgoNeto: 0, beneficioNeto: 0, rrNeto: 0 };
+
+  if (!hasCosts(spec)) {
+    const riesgoNeto = Math.abs(entry - stopLoss) * quantity * spec.multiplier;
+    const beneficioNeto = Math.abs(takeProfit - entry) * quantity * spec.multiplier;
+    return { riesgoNeto, beneficioNeto, rrNeto: riesgoNeto > 0 ? beneficioNeto / riesgoNeto : 0 };
+  }
+  const enStop = applyCosts({ side, entry, exit: stopLoss, quantity, spec });
+  const enTarget = applyCosts({ side, entry, exit: takeProfit, quantity, spec });
+  const riesgoNeto = Math.abs(enStop.pnl);
+  const beneficioNeto = Math.max(0, enTarget.pnl);
+  return { riesgoNeto, beneficioNeto, rrNeto: riesgoNeto > 0 ? beneficioNeto / riesgoNeto : 0 };
 }

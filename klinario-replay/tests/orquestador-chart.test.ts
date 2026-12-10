@@ -266,6 +266,8 @@ describe('gráfico', () => {
     expect(chart.precioMarca()).toBe(1.14);
   });
 
+
+
   test('el rango visible alimenta el punto de arranque del replay', async () => {
     const ctx = ctxFalso();
     (ctx.entitlement as unknown as Espias).permisos.mockReturnValue(permisos());
@@ -798,6 +800,91 @@ describe('gráfico', () => {
     });
   });
 
+  // Paso 2 (RED): el ticket del dock ya no es solo a mercado. Cada tipo debe
+  // llegar al papel con el payload que el motor 3.x entiende: limit usa
+  // `price`, stop usa `price=stopPrice`, stop-limit usa ambos, y el trailing
+  // convive con SL/TP como distancia en precio.
+  test('Paso 2: colocarOrden pasa tipo, precio, stopPrice y trailing al papel', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset());
+    const paper = h.papers[0] as { placeOrder: ReturnType<typeof vi.fn> };
+    // markPrice tras cargar EURUSD = 1.14 (último cierre de la serie falsa).
+
+    await expect(
+      chart.colocarOrden({ side: 'buy', quantity: 1, type: 'limit', price: 1.13 }),
+    ).resolves.toEqual({ ok: true });
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'buy',
+      type: 'limit',
+      price: 1.13,
+      quantity: 1,
+    });
+
+    await expect(
+      chart.colocarOrden({ side: 'buy', quantity: 1, type: 'stop', price: 1.15 }),
+    ).resolves.toEqual({ ok: true });
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'buy',
+      type: 'stop',
+      price: 1.15,
+      stopPrice: 1.15,
+      quantity: 1,
+    });
+
+    await expect(
+      chart.colocarOrden({
+        side: 'sell',
+        quantity: 2,
+        type: 'stopLimit',
+        price: 1.12,
+        stopPrice: 1.13,
+        stopLoss: 1.14,
+        takeProfit: 1.1,
+        trailingStop: 0.005,
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'sell',
+      type: 'stopLimit',
+      price: 1.12,
+      stopPrice: 1.13,
+      quantity: 2,
+      stopLoss: 1.14,
+      takeProfit: 1.1,
+      trailingStop: 0.005,
+    });
+  });
+
+  test('Paso 2: colocarOrden valida el precio por tipo antes de llamar al papel', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset());
+    const paper = h.papers[0] as { placeOrder: ReturnType<typeof vi.fn> };
+
+    // limit/stop/stopLimit sin precio o con precio no positivo: no_price.
+    await expect(
+      chart.colocarOrden({ side: 'buy', quantity: 1, type: 'limit' }),
+    ).resolves.toEqual({ ok: false, motivo: 'no_price' });
+    await expect(
+      chart.colocarOrden({ side: 'buy', quantity: 1, type: 'stop', price: 0 }),
+    ).resolves.toEqual({ ok: false, motivo: 'no_price' });
+    await expect(
+      chart.colocarOrden({ side: 'buy', quantity: 1, type: 'stopLimit', price: 1.15 }),
+    ).resolves.toEqual({ ok: false, motivo: 'no_price' });
+    // Trailing no positivo se ignora, no rompe la orden (solo viaja si > 0).
+    await expect(
+      chart.colocarOrden({ side: 'buy', quantity: 1, trailingStop: 0 }),
+    ).resolves.toEqual({ ok: true });
+    expect(paper.placeOrder).toHaveBeenCalledTimes(1);
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'buy',
+      type: 'market',
+      price: 1.14,
+      quantity: 1,
+    });
+  });
+
   test('colocarOrden traduce el error del adaptador (Error y valor no-Error)', async () => {
     const ctx = ctxFalso();
     const chart = crearChart(() => ctx);
@@ -816,6 +903,8 @@ describe('gráfico', () => {
       motivo: 'fallo crudo',
     });
   });
+
+
 
   test('colocarOrden con precio de marca cero devuelve no_price', async () => {
     const ctx = ctxFalso();

@@ -7,14 +7,16 @@
  */
 
 import type { InstrumentSpec } from '../../data/instruments';
-import type { OrdenMercado, ResultadoOrden } from '../../app/ports';
+import type { OrdenMercado, ResultadoOrden, TipoOrden } from '../../app/ports';
 import { locale, t } from '../../i18n/t.ts';
 import {
   contratoPorLote,
   excesoPorMinimo,
   lotesDesdeRiesgo,
+  previewPorNiveles,
   redondearLotes,
   riesgoDesdeLotes,
+  trailingDesdeTicks,
 } from './riesgo';
 
 export type ContextoDock = {
@@ -155,6 +157,25 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
       <button type="button" data-side="buy" id="dpBuy">${t('trade.comprar')}</button>
     </div>
     <div class="trade-grid">
+      <label>${t('trade.tipo')}
+        <select id="dpType" aria-label="${t('trade.tipo')}">
+          <option value="market">${t('trade.tipoMercado')}</option>
+          <option value="limit">${t('trade.tipoLimite')}</option>
+          <option value="stop">${t('trade.tipoStop')}</option>
+          <option value="stopLimit">${t('trade.tipoStopLimite')}</option>
+        </select>
+      </label>
+      <label>${t('trade.precioObjetivo')}
+        <input id="dpPrice" type="number" inputmode="decimal" min="0" />
+        <small id="dpPriceInfo"></small>
+      </label>
+    </div>
+    <div class="trade-grid" id="dpStopPriceRow" hidden>
+      <label>${t('trade.precioStop')}
+        <input id="dpStopPrice" type="number" inputmode="decimal" min="0" />
+      </label>
+    </div>
+    <div class="trade-grid">
       <label>${t('trade.capital')}
         <input id="dpCapital" type="number" inputmode="decimal" min="1" step="1" />
       </label>
@@ -179,6 +200,10 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
       </label>
     </div>
     <div class="trade-lot-row">
+      <label>${t('trade.trailing')}
+        <input id="dpTrailTicks" type="number" inputmode="numeric" min="0" step="1" placeholder="0" />
+        <small id="dpTrailInfo"></small>
+      </label>
       <label>${t('trade.lotaje')}
         <input id="dpLots" type="number" inputmode="decimal" min="0.01" step="0.01" />
         <small id="dpLotInfo" class="trade-lot-info" role="status"></small>
@@ -208,6 +233,13 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     return el;
   }
 
+  const dpType = nodo<HTMLSelectElement>('#dpType');
+  const dpPrice = nodo<HTMLInputElement>('#dpPrice');
+  const dpPriceInfo = nodo<HTMLElement>('#dpPriceInfo');
+  const dpStopPrice = nodo<HTMLInputElement>('#dpStopPrice');
+  const dpStopPriceRow = nodo<HTMLElement>('#dpStopPriceRow');
+  const dpTrailTicks = nodo<HTMLInputElement>('#dpTrailTicks');
+  const dpTrailInfo = nodo<HTMLElement>('#dpTrailInfo');
   const dpSymbol = nodo<HTMLElement>('#dpSymbol');
   const dpEntry = nodo<HTMLElement>('#dpEntry');
   const dpClose = nodo<HTMLButtonElement>('#dpClose');
@@ -235,6 +267,10 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
 
   let abierto = false;
   let side: 'buy' | 'sell' = 'buy';
+  let tipoOrden: TipoOrden = 'market';
+  let precioObjetivo = 0;
+  let precioStop = 0;
+  let trailTicks = 0;
   let simbolo = '';
   let spec: InstrumentSpec | null = null;
   let entry = 0;
@@ -313,13 +349,31 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     };
   }
 
+  /** Precio de referencia de la orden: objetivo si hay tipo, marca si es a mercado. */
+  function precioReferencia(): number {
+    return tipoOrden === 'market' ? entry : precioObjetivo;
+  }
+
   function motivoInvalido(): string | null {
     if (!spec) return t('trade.sinDatos');
     if (!(entry > 0)) return t('trade.sinPrecio');
     if (!(lots > 0)) return t('trade.errorCantidad');
+    if (tipoOrden !== 'market') {
+      if (!(precioObjetivo > 0)) return t('trade.errorPrecioObjetivo');
+      if (side === 'buy' && tipoOrden === 'limit' && !(precioObjetivo < entry)) return t('trade.errorLimiteCompra');
+      if (side === 'sell' && tipoOrden === 'limit' && !(precioObjetivo > entry)) return t('trade.errorLimiteVenta');
+      if (side === 'buy' && tipoOrden === 'stop' && !(precioObjetivo > entry)) return t('trade.errorStopCompra');
+      if (side === 'sell' && tipoOrden === 'stop' && !(precioObjetivo < entry)) return t('trade.errorStopVenta');
+      if (tipoOrden === 'stopLimit') {
+        if (!(precioStop > 0)) return t('trade.errorPrecioStop');
+        if (side === 'buy' && !(precioStop > entry && precioObjetivo >= precioStop)) return t('trade.errorStopLimiteCompra');
+        if (side === 'sell' && !(precioStop < entry && precioObjetivo <= precioStop)) return t('trade.errorStopLimiteVenta');
+      }
+    }
     if (!(sl > 0) || !(tp > 0)) return t('trade.errorNiveles');
-    if (side === 'buy' && !(sl < entry && tp > entry)) return t('trade.errorNivelesCompra');
-    if (side === 'sell' && !(sl > entry && tp < entry)) return t('trade.errorNivelesVenta');
+    const referencia = precioReferencia();
+    if (side === 'buy' && !(sl < referencia && tp > referencia)) return t('trade.errorNivelesCompra');
+    if (side === 'sell' && !(sl > referencia && tp < referencia)) return t('trade.errorNivelesVenta');
     return null;
   }
 
@@ -363,17 +417,40 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     setValor(dpTp, tp > 0 ? precio(tp) : '');
     dpSl.step = String(pip());
     dpTp.step = String(pip());
+    // Paso 2: steppers reales de la ficha y tipo/precio/trailing del ticket.
+    dpPrice.step = String(pip());
+    dpStopPrice.step = String(pip());
+    dpLots.step = String(spec.minQuantity > 0 ? spec.minQuantity : 0.01);
+    dpType.value = tipoOrden;
+    dpStopPriceRow.hidden = tipoOrden !== 'stopLimit';
+    dpPrice.disabled = tipoOrden === 'market';
+    setValor(dpPrice, tipoOrden === 'market' ? precio(entry) : precioObjetivo > 0 ? precio(precioObjetivo) : '');
+    setValor(dpStopPrice, precioStop > 0 ? precio(precioStop) : '');
+    setValor(dpTrailTicks, trailTicks > 0 ? String(Math.round(trailTicks)) : '');
+    dpTrailInfo.textContent =
+      trailTicks > 0 ? `${precio(trailingDesdeTicks(trailTicks, pip()))} · ${t('trade.ticks')}` : '';
+    dpPriceInfo.textContent =
+      tipoOrden === 'market' ? `${precio(entry)} · ${t('trade.tipoMercado')}` : '';
 
-    const distSl = Math.abs(entry - sl) / pip();
-    const distTp = Math.abs(tp - entry) / pip();
+    const distSl = Math.abs(precioReferencia() - sl) / pip();
+    const distTp = Math.abs(tp - precioReferencia()) / pip();
     dpSlInfo.textContent = `${precio(sl)} · ${distSl.toFixed(1)} ${etiquetaDistancia()}`;
     dpTpInfo.textContent = `${precio(tp)} · ${distTp.toFixed(1)} ${etiquetaDistancia()}`;
 
-    const riesgo = riesgoDesdeLotes(lots, datosRiesgo());
-    const beneficio = lots * Math.abs(tp - entry) * contrato() * conversion();
+    // Preview neto por nivel (una sola fuente de costes: la del diario).
+    const preview = previewPorNiveles({
+      side,
+      entry: precioReferencia(),
+      stopLoss: sl,
+      takeProfit: tp,
+      quantity: esForex() ? lots * contrato() : lots,
+      spec,
+    });
+    const riesgo = preview.riesgoNeto * conversion();
+    const beneficio = preview.beneficioNeto * conversion();
     dpRiskOut.textContent = dinero(riesgo);
     dpRewardOut.textContent = dinero(beneficio);
-    dpRr.textContent = riesgo > 0 ? `1:${(beneficio / riesgo).toFixed(2)}` : '—';
+    dpRr.textContent = preview.rrNeto > 0 ? `1:${preview.rrNeto.toFixed(2)}` : '—';
 
     const cantidad = esForex()
       ? `${lots.toFixed(2)} ${t('trade.lotes')}`
@@ -508,6 +585,17 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     preciosTocados = false;
   }
 
+  /** Precio objetivo por defecto según tipo/lado (10 ticks a favor/en contra de la marca). */
+  function fijarPrecioObjetivoPorDefecto(): void {
+    const paso = pip();
+    if (tipoOrden === 'limit') precioObjetivo = side === 'buy' ? entry - 10 * paso : entry + 10 * paso;
+    else if (tipoOrden === 'stop') precioObjetivo = side === 'buy' ? entry + 10 * paso : entry - 10 * paso;
+    else if (tipoOrden === 'stopLimit') {
+      precioStop = side === 'buy' ? entry + 10 * paso : entry - 10 * paso;
+      precioObjetivo = side === 'buy' ? precioStop + 5 * paso : precioStop - 5 * paso;
+    }
+  }
+
   function abrirOperacion(): void {
     const contexto = acciones.contexto();
     if (!contexto.spec || !(contexto.price > 0)) {
@@ -527,6 +615,10 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
       lotesManuales = false;
       riesgoValor = 1;
       riesgoUnidad = 'pct';
+      tipoOrden = 'market';
+      precioObjetivo = 0;
+      precioStop = 0;
+      trailTicks = 0;
       fijarPreciosPorDefecto();
     }
 
@@ -733,6 +825,35 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     render();
   });
 
+  dpType.addEventListener('change', () => {
+    const valor = dpType.value;
+    tipoOrden = valor === 'limit' || valor === 'stop' || valor === 'stopLimit' ? valor : 'market';
+    if (tipoOrden !== 'market' && !(precioObjetivo > 0)) fijarPrecioObjetivoPorDefecto();
+    if (tipoOrden === 'stopLimit' && !(precioStop > 0)) fijarPrecioObjetivoPorDefecto();
+    limpiarError();
+    render();
+    posicionarPanel();
+  });
+
+  dpPrice.addEventListener('input', () => {
+    const valor = Number(dpPrice.value);
+    precioObjetivo = Number.isFinite(valor) && valor > 0 ? valor : 0;
+    limpiarError();
+    render();
+  });
+  dpStopPrice.addEventListener('input', () => {
+    const valor = Number(dpStopPrice.value);
+    precioStop = Number.isFinite(valor) && valor > 0 ? valor : 0;
+    limpiarError();
+    render();
+  });
+  dpTrailTicks.addEventListener('input', () => {
+    const valor = Number(dpTrailTicks.value);
+    trailTicks = Number.isFinite(valor) && valor > 0 ? Math.round(valor) : 0;
+    limpiarError();
+    render();
+  });
+
   dpSl.addEventListener('input', () => {
     const valor = Number(dpSl.value);
     if (Number.isFinite(valor) && valor > 0) sl = valor;
@@ -783,11 +904,16 @@ export function crearVistaDock(acciones: AccionesDock): VistaDock {
     enviando = true;
     render();
     try {
+      const trailingStop = trailingDesdeTicks(trailTicks, pip());
       const resultado = await acciones.alEnviar({
         side,
         quantity: esForex() ? lots * contrato() : lots,
+        type: tipoOrden,
+        ...(tipoOrden !== 'market' ? { price: precioObjetivo } : {}),
+        ...(tipoOrden === 'stopLimit' ? { stopPrice: precioStop } : {}),
         stopLoss: sl,
         takeProfit: tp,
+        ...(trailingStop > 0 ? { trailingStop } : {}),
       });
       if (resultado.ok) {
         acciones.aviso(t('trade.ok'));

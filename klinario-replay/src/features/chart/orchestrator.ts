@@ -335,7 +335,6 @@ export function crearChart(ctx: Dep): ChartApi {
       journal.sincronizarPosiciones(event.data);
       if (dom.sheet.open) void journal.render();
     });
-
     const chart = widget.getChart();
     // Un clic accidental sobre una vela no debe desplazar el punto del replay:
     // el backtesting solo avanza con Play/Pausa o con el botón Replay.
@@ -528,6 +527,10 @@ export function crearChart(ctx: Dep): ChartApi {
     return found;
   }
 
+  function esPrecioValido(valor: number | undefined): valor is number {
+    return typeof valor === 'number' && Number.isFinite(valor) && valor > 0;
+  }
+
   async function colocarOrden(orden: OrdenMercado): Promise<ResultadoOrden> {
     if (!paper) return { ok: false, motivo: 'no_dataset' };
     if (!Number.isFinite(orden.quantity) || orden.quantity <= 0) {
@@ -536,14 +539,38 @@ export function crearChart(ctx: Dep): ChartApi {
     if (!Number.isFinite(markPrice) || markPrice <= 0) {
       return { ok: false, motivo: 'no_price' };
     }
+    // Paso 2: payload por tipo según el motor 3.x. Limit usa `price`; stop
+    // usa `price = stopPrice`; stop-limit usa ambos. A mercado, el precio es
+    // la marca viva. Sin precio válido por tipo no se llama al papel.
+    const tipo = orden.type ?? 'market';
+    let precioOrden: number;
+    let stopPrice: number | undefined;
+    if (tipo === 'market') {
+      precioOrden = markPrice;
+    } else if (tipo === 'limit') {
+      if (!esPrecioValido(orden.price)) return { ok: false, motivo: 'no_price' };
+      precioOrden = orden.price as number;
+    } else if (tipo === 'stop') {
+      if (!esPrecioValido(orden.price)) return { ok: false, motivo: 'no_price' };
+      precioOrden = orden.price as number;
+      stopPrice = precioOrden;
+    } else {
+      if (!esPrecioValido(orden.price) || !esPrecioValido(orden.stopPrice)) {
+        return { ok: false, motivo: 'no_price' };
+      }
+      precioOrden = orden.price as number;
+      stopPrice = orden.stopPrice as number;
+    }
     try {
       await paper.placeOrder({
         side: orden.side,
-        type: 'market',
-        price: markPrice,
+        type: tipo,
+        price: precioOrden,
+        ...(stopPrice !== undefined ? { stopPrice } : {}),
         quantity: orden.quantity,
         ...(typeof orden.stopLoss === 'number' ? { stopLoss: orden.stopLoss } : {}),
         ...(typeof orden.takeProfit === 'number' ? { takeProfit: orden.takeProfit } : {}),
+        ...(esPrecioValido(orden.trailingStop) ? { trailingStop: orden.trailingStop } : {}),
       });
       return { ok: true };
     } catch (error) {

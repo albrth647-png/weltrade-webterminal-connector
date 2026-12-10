@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import type { InstrumentSpec } from '../src/data/instruments';
+
 import {
   excesoPorMinimo,
   lotesDesdeRiesgo,
-  redondearLotes,
+  trailingDesdeTicks,  previewPorNiveles,  redondearLotes,
   riesgoDesdeLotes,
   riesgoPorLote,
 } from '../src/features/dock/riesgo';
@@ -44,6 +46,78 @@ describe('riesgo de la operación', () => {
     // Objetivo cero o sin stop: sin exceso inventado.
     expect(excesoPorMinimo(0, stop250)).toBe(0);
     expect(excesoPorMinimo(10, { ...eurusd, stop: 1.6 })).toBe(0);
+  });
+
+  // Paso 2: el trailing se pide en ticks de la ficha y el papel lo quiere
+  // como distancia en precio. La conversión es ticks × tickSize, sin inventar
+  // spread ni multiplicadores: lo que ve el usuario es lo que recibe el motor.
+  it('Paso 2: el trailing en ticks se convierte a distancia en precio', () => {
+    expect(trailingDesdeTicks(200, 0.0001)).toBeCloseTo(0.02, 10);
+    expect(trailingDesdeTicks(1, 0.01)).toBeCloseTo(0.01, 10);
+    expect(trailingDesdeTicks(0, 0.01)).toBe(0);
+    expect(trailingDesdeTicks(-5, 0.01)).toBe(0);
+    expect(trailingDesdeTicks(10, 0)).toBe(0);
+  });
+
+  // Paso 2: el preview neto por nivel usa la misma convención que el diario al
+  // cerrar (`applyCosts`): coste cero conserva el bruto; con costes de ficha,
+  // riesgo y beneficio se descuentan una sola vez (el papel no cobra comisión).
+  it('Paso 2: el preview neto reproduce el bruto a coste cero', () => {
+    const base: InstrumentSpec = {
+      symbol: 'EURUSD',
+      assetClass: 'forex',
+      tickSize: 0.0001,
+      multiplier: 1,
+      minQuantity: 0.01,
+      spread: 0,
+      commission: 0,
+      commissionPerUnit: 0,
+      slippageTicks: 0,
+      currency: 'USD',
+      session: 'forex',
+      timezone: 'UTC',
+    };
+    const preview = previewPorNiveles({
+      side: 'buy',
+      entry: 1.6,
+      stopLoss: 1.598,
+      takeProfit: 1.604,
+      quantity: 5000, // 0.05 lotes con contrato 100_000
+      spec: base,
+    });
+    expect(preview.riesgoNeto).toBeCloseTo(10, 6);
+    expect(preview.beneficioNeto).toBeCloseTo(20, 6);
+    expect(preview.rrNeto).toBeCloseTo(2, 6);
+  });
+
+  it('Paso 2: el preview neto descuenta spread/slippage/comisión una sola vez', () => {
+    const base: InstrumentSpec = {
+      symbol: 'EURUSD',
+      assetClass: 'forex',
+      tickSize: 0.0001,
+      multiplier: 1,
+      minQuantity: 0.01,
+      spread: 0.0002,
+      commission: 0,
+      commissionPerUnit: 0,
+      slippageTicks: 1,
+      currency: 'USD',
+      session: 'forex',
+      timezone: 'UTC',
+    };
+    const preview = previewPorNiveles({
+      side: 'buy',
+      entry: 1.6,
+      stopLoss: 1.598,
+      takeProfit: 1.604,
+      quantity: 5000, // 0.05 lotes con contrato 100_000
+      spec: base,
+    });
+    // Coste por lado: ½ spread + 1 tick = 0.0002. Ida y vuelta: 0.0004 en
+    // precio × 0.05 lotes × 100_000 de contrato = $2.00 menos en cada nivel.
+    expect(preview.riesgoNeto).toBeCloseTo(10 + 2, 6);
+    expect(preview.beneficioNeto).toBeCloseTo(20 - 2, 6);
+    expect(preview.rrNeto).toBeCloseTo(18 / 12, 6);
   });
 
   it('convierte el riesgo de una cotización en yenes a dólares', () => {
