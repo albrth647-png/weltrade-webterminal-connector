@@ -436,6 +436,23 @@ export function crearChart(ctx: Dep): ChartApi {
       journal.renderLimitado();
     });
 
+    // Paso 4: al salir del replay la librería devuelve la marca del papel
+    // al precio vivo (`returnMarkToLive`), pero la marca propia quedaba
+    // congelada en el último paso. Se restaura al cierre de la última vela
+    // del dataset —el mismo precio de carga— y se realimenta el papel y la
+    // línea del gráfico, para que dock, papel y diario coincidan tras la
+    // reproducción. Pausar (`paused`) no restaura nada.
+    chart.on('replayState', (payload: unknown) => {
+      const p = payload as { state?: unknown };
+      if (p?.state !== 'stopped') return;
+      const ultima = bars[bars.length - 1];
+      if (!ultima || !(ultima.close > 0)) return;
+      markPrice = ultima.close;
+      bus.emit('precio:changed', { precio: markPrice });
+      paper?.setMarkPrice(ultima.close, ultima.time);
+      chart.setCurrentPrice(ultima.close);
+    });
+
     // C0: los dibujos del chart se guardan y se restauran por símbolo. Al
     // terminar, C4a repinta las etiquetas de los dibujos restaurados. La
     // conexión no bloquea la carga: si el chart cambia, se descarta sola.

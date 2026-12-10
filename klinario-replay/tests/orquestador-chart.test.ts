@@ -269,7 +269,65 @@ describe('gráfico', () => {
     expect(chart.precioMarca()).toBe(1.14);
   });
 
+  // Paso 4: operar durante el replay usa el precio del paso vigente (el
+  // ticket no se pausa ni se bloquea) y, al salir, la marca propia vuelve
+  // al cierre de la última vela — el mismo precio que la librería devuelve
+  // al papel con `returnMarkToLive`, para que dock, papel y diario no
+  // queden desincronizados tras la reproducción.
+  test('Paso 4: durante el replay la orden a mercado usa el precio del paso', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset());
+    const paper = h.papers[0] as { placeOrder: ReturnType<typeof vi.fn> };
+    const widget = h.widgets[0] as { disparar(tipo: string, dato: unknown): void };
 
+    widget.disparar('replayStep', { barIndex: 0 });
+    await expect(chart.colocarOrden({ side: 'buy', quantity: 1 })).resolves.toEqual({ ok: true });
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'buy',
+      type: 'market',
+      price: 1.1,
+      quantity: 1,
+    });
+
+    widget.disparar('replayStep', { barIndex: 1 });
+    await expect(chart.colocarOrden({ side: 'sell', quantity: 1 })).resolves.toEqual({ ok: true });
+    expect(paper.placeOrder).toHaveBeenLastCalledWith({
+      side: 'sell',
+      type: 'market',
+      price: 1.12,
+      quantity: 1,
+    });
+  });
+
+  test('Paso 4: al salir del replay la marca vuelve al último cierre', async () => {
+    const ctx = ctxFalso();
+    const chart = crearChart(() => ctx);
+    await chart.cargar(dataset());
+    const paper = h.papers[0] as { setMarkPrice: ReturnType<typeof vi.fn> };
+    const chartFalso = (h.widgets[0] as {
+      chart: { setCurrentPrice: ReturnType<typeof vi.fn> };
+    }).chart;
+    const widget = h.widgets[0] as { disparar(tipo: string, dato: unknown): void };
+    const precios: number[] = [];
+    ctx.bus.on('precio:changed', (dato) => precios.push(dato.precio));
+    paper.setMarkPrice.mockClear();
+    chartFalso.setCurrentPrice.mockClear();
+
+    widget.disparar('replayStep', { barIndex: 0 });
+    expect(chart.precioMarca()).toBe(1.1);
+
+    // Pausar no es salir: la marca sigue donde está el replay.
+    widget.disparar('replayState', { state: 'paused' });
+    expect(chart.precioMarca()).toBe(1.1);
+
+    widget.disparar('replayState', { state: 'stopped' });
+    expect(chart.precioMarca()).toBe(1.14);
+    expect(precios).toEqual([1.1, 1.14]);
+    // Papel y línea de precio del gráfico alineados con la marca restaurada.
+    expect(paper.setMarkPrice).toHaveBeenLastCalledWith(1.14, 3_000);
+    expect(chartFalso.setCurrentPrice).toHaveBeenLastCalledWith(1.14);
+  });
 
   test('el rango visible alimenta el punto de arranque del replay', async () => {
     const ctx = ctxFalso();
